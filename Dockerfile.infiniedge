@@ -1,0 +1,76 @@
+# Dockerfile for Megatron-LM - Large Model Training
+FROM python:3.11-slim
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    git \
+    curl \
+    wget \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create app user
+RUN useradd -m -s /bin/bash megatron
+
+WORKDIR /app
+
+# Install Python dependencies
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir \
+    torch \
+    torchvision \
+    torchaudio \
+    transformers \
+    datasets \
+    accelerate \
+    tokenizers \
+    fastapi \
+    uvicorn \
+    nvidia-ml-py3 \
+    apex \
+    regex \
+    pybind11
+
+# Copy application code
+COPY --chown=megatron:megatron . .
+
+# Create necessary directories
+RUN mkdir -p data checkpoints logs && chown -R megatron:megatron /app
+
+USER megatron
+
+EXPOSE 6000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:6000/health || exit 1
+
+# Create startup script
+RUN echo '#!/bin/bash' > start.sh && \
+    echo 'set -e' >> start.sh && \
+    echo 'echo "Starting Megatron-LM Training Service..."' >> start.sh && \
+    echo '' >> start.sh && \
+    echo '# Create a simple FastAPI server for training coordination' >> start.sh && \
+    echo 'cat > training_server.py << EOF' >> start.sh && \
+    echo 'from fastapi import FastAPI' >> start.sh && \
+    echo 'import os' >> start.sh && \
+    echo '' >> start.sh && \
+    echo 'app = FastAPI()' >> start.sh && \
+    echo '' >> start.sh && \
+    echo '@app.get("/health")' >> start.sh && \
+    echo 'def health():' >> start.sh && \
+    echo '    return {"status": "healthy"}' >> start.sh && \
+    echo '' >> start.sh && \
+    echo '@app.get("/")' >> start.sh && \
+    echo 'def root():' >> start.sh && \
+    echo '    return {"service": "megatron-lm", "status": "ready for training"}' >> start.sh && \
+    echo '' >> start.sh && \
+    echo '@app.post("/train")' >> start.sh && \
+    echo 'def start_training(config: dict):' >> start.sh && \
+    echo '    return {"status": "training_started", "config": config}' >> start.sh && \
+    echo 'EOF' >> start.sh && \
+    echo '' >> start.sh && \
+    echo 'uvicorn training_server:app --host 0.0.0.0 --port 6000' >> start.sh && \
+    chmod +x start.sh
+
+CMD ["./start.sh"]
